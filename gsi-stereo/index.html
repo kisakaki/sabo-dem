@@ -106,6 +106,7 @@ a{color:var(--acc)}
         <label><input type="radio" name="mode" value="ana" checked> 赤青（余色）</label>
         <label><input type="radio" name="mode" value="par"> 平行法</label>
         <label><input type="radio" name="mode" value="cross"> 交差法</label>
+        <label><input type="radio" name="mode" value="aerial"> 空中写真ペア</label>
       </fieldset>
       <fieldset><legend>立体感の強さ</legend>
         <label><input type="checkbox" id="autoE" checked> おまかせ</label>
@@ -119,6 +120,10 @@ a{color:var(--acc)}
           <option value="color">カラー</option>
         </select>
         <label><input type="checkbox" id="swap"> 左目を青にする</label>
+      </fieldset>
+      <fieldset id="aerialOpt" hidden><legend>空中写真ペア</legend>
+        <label>重複率 <select id="overlap"><option value="0.5">50%</option><option value="0.6" selected>60%</option><option value="0.7">70%</option><option value="0.8">80%</option></select></label>
+        <label><input type="checkbox" id="ovOnly"> 重なる部分だけ並べる</label>
       </fieldset>
       <fieldset id="pairOpt" hidden><legend>1枚の表示幅</legend>
         <input type="range" id="pairW" min="120" max="800" step="10" value="250">
@@ -254,7 +259,34 @@ const Core = (() => {
     // 全体の視差が画像幅の約3%になる強さ
     return Math.min(20, Math.max(0.2, 0.03 * W * cell / (BH * rel)));
   }
-  return { decodeDemPng, resampleDem, fillNaN, quantile, hillshade, warpImage, anaglyph, disparity, autoExag };
+  // 中心投影の空中写真を1枚作る。
+  // 地面の画素(i,j)・高さZ[px] → 写真上 (S/2 + (i-Xc)k, S/2 + (j-Yc)k), k = Hc/(Hc - Z)。Hc は撮影高度[px]
+  function aerialPhoto(src, h, W, H, o) {
+    const S = o.S, out = new Uint8ClampedArray(S * S * 4), zb = new Float32Array(S * S).fill(-Infinity);
+    const Zmax = o.Hc * 0.9;
+    const Z = (idx) => Math.min(Zmax, (h[idx] - o.hRef) * o.zs);
+    const pu = new Float32Array(W), pv = new Float32Array(W), nu = new Float32Array(W), nv = new Float32Array(W);
+    const proj = (row, U, V) => { for (let i = 0; i < W; i++) { const k = o.Hc / (o.Hc - Z(row * W + i)); U[i] = S / 2 + (i + 0.5 - o.Xc) * k; V[i] = S / 2 + (row + 0.5 - o.Yc) * k; } };
+    proj(0, pu, pv);
+    for (let j = 0; j < H; j++) {
+      if (j < H - 1) proj(j + 1, nu, nv);
+      for (let i = 0; i < W; i++) {
+        const u = pu[i], v = pv[i];
+        if (u < -2 || v < -2 || u > S + 2 || v > S + 2) continue;
+        const du = i < W - 1 ? Math.max(1, pu[i + 1] - u) : 1, dv = j < H - 1 ? Math.max(1, nv[i] - v) : 1;
+        const x0 = Math.max(0, Math.floor(u)), x1 = Math.min(S - 1, Math.floor(u + Math.min(du, 8))), y0 = Math.max(0, Math.floor(v)), y1 = Math.min(S - 1, Math.floor(v + Math.min(dv, 8)));
+        const idx = j * W + i, z = h[idx], p = idx * 4;
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const t = y * S + x;
+          if (z > zb[t]) { zb[t] = z; const q = t * 4; out[q] = src[p]; out[q + 1] = src[p + 1]; out[q + 2] = src[p + 2]; out[q + 3] = 255; }
+        }
+      }
+      pu.set(nu); pv.set(nv);
+    }
+    for (let t = 0; t < S * S; t++) if (out[t * 4 + 3] === 0) { const q = t * 4; out[q] = out[q + 1] = out[q + 2] = 200; out[q + 3] = 255; }
+    return out;
+  }
+  return { decodeDemPng, resampleDem, fillNaN, quantile, hillshade, warpImage, anaglyph, disparity, autoExag, aerialPhoto };
 })();
 // CORE-END
 
@@ -546,7 +578,8 @@ function render() {
   if (!data) return;
   const { r, h, cell } = data, W = r.W, H = r.H, n = W * H;
   const mode = document.querySelector('input[name=mode]:checked').value;
-  $('anaOpt').hidden = mode !== 'ana'; $('pairOpt').hidden = mode === 'ana';
+  $('anaOpt').hidden = mode !== 'ana'; $('pairOpt').hidden = mode === 'ana'; $('aerialOpt').hidden = mode !== 'aerial';
+  if (mode === 'aerial') return renderAerial();
   let E = +$('exag').value;
   if ($('autoE').checked) { E = Math.round(Core.autoExag(h, cell, W) * 10) / 10; $('exag').value = E; }
   $('exagTxt').textContent = E.toFixed(1) + '倍';
@@ -579,8 +612,48 @@ function render() {
     + (mode === 'ana' ? ' 赤青めがねは' + ($('swap').checked ? '左目が青' : '左目が赤') + 'です。' : mode === 'par' ? ' 平行法: 左の画像を左目、右の画像を右目で見ます。上の黒い点が3つに見えたら合っています。平行法では1枚の幅を6cmくらいまでにすると見やすくなります。' : ' 交差法: 寄り目にして、右の画像を左目、左の画像を右目で見ます。');
   $('save').disabled = false;
 }
+
+// ---- 空中写真ペア: 東西に飛ぶ飛行機から重複して撮った2枚の写真をまねる ----
+const BH = 0.6; // 基線高度比（広角カメラ・重複60%の標準的な値）
+function renderAerial() {
+  const { r, h, cell } = data, W = r.W, H = r.H, p = +$('overlap').value;
+  const S = Math.floor(Math.min(H, W / (2 - p)));      // 写真1枚の大きさ[px]
+  const B = S * (1 - p);                                // 撮影基線[px]
+  const lo = Core.quantile(h, 0.02), hi = Core.quantile(h, 0.98), hRef = lo;
+  const Hc = S * (1 - 0.6) / BH;                        // 撮影高度[px]（重複60%で基線高度比0.6になる高さ）
+  let E = +$('exag').value;
+  const reliefPx = Math.max(1, (hi - lo) / cell);
+  if ($('autoE').checked) { E = Math.round(Math.min(20, Math.max(0.2, 0.15 * Hc / reliefPx)) * 10) / 10; $('exag').value = E; }
+  $('exagTxt').textContent = E.toFixed(1) + '倍';
+  const zs = E / cell, src = baseImage(), cx = W / 2, cy = H / 2;
+  const L = Core.aerialPhoto(src, h, W, H, { S, Xc: cx - B / 2, Yc: cy, Hc, hRef, zs });
+  const R = Core.aerialPhoto(src, h, W, H, { S, Xc: cx + B / 2, Yc: cy, Hc, hRef, zs });
+  const only = $('ovOnly').checked, cw = only ? Math.round(S - B) : S, offL = only ? Math.round(B) : 0;
+  const gap = Math.round(cw * 0.06), top = 22, foot = 26, cv = $('out'), ctx = cv.getContext('2d');
+  cv.width = cw * 2 + gap; cv.height = S + top + foot;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const put = (img, sx, dx) => { const t = document.createElement('canvas'); t.width = S; t.height = S; t.getContext('2d').putImageData(new ImageData(img, S, S), 0, 0); ctx.drawImage(t, sx, 0, cw, S, dx, top, cw, S); };
+  put(L, offL, 0); put(R, 0, cw + gap);
+  // 枠・主点の十字・写真番号
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
+  [[0, S / 2 - offL], [cw + gap, S / 2]].forEach(([x0, pp], k) => {
+    ctx.strokeRect(x0 + 1, top + 1, cw - 2, S - 2);
+    if (pp >= 0 && pp <= cw) { ctx.beginPath(); ctx.moveTo(x0 + pp - 10, top + S / 2); ctx.lineTo(x0 + pp + 10, top + S / 2); ctx.moveTo(x0 + pp, top + S / 2 - 10); ctx.lineTo(x0 + pp, top + S / 2 + 10); ctx.stroke(); }
+    ctx.fillStyle = '#000'; ctx.font = 'bold 14px sans-serif'; ctx.textBaseline = 'middle';
+    ctx.fillText(k === 0 ? '左（西側から撮影）' : '右（東側から撮影）', x0 + 4, top / 2);
+  });
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, cv.height - foot, cv.width, foot);
+  ctx.fillStyle = '#333'; ctx.font = '14px sans-serif'; ctx.textBaseline = 'middle';
+  ctx.fillText(`出典：地理院タイル（${data.texName}・標高タイル）を加工して作成　中心 ${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}　重複${Math.round(p * 100)}%　高さ強調${E.toFixed(1)}倍`, 8, cv.height - foot / 2);
+  const pw = +$('pairW').value; $('pairWTxt').textContent = pw + 'px';
+  cv.style.width = (pw * 2 + pw * gap / cw) + 'px';
+    $('info').textContent = `東西に飛ぶ飛行機から、重複${Math.round(p * 100)}%で撮った2枚の空中写真をまねて作りました（中心投影、基線高度比0.6、撮影高度 約${(Hc * cell / 1000).toFixed(1)} km）。`
+    + `標高 ${lo.toFixed(0)}〜${hi.toFixed(0)} m。高い所ほど写真の中心から外へずれます。`
+    + (only ? ' 重なる部分だけを並べています。平行法で、左を左目、右を右目で見ます。' : ' 実体鏡で見るときは、2枚の同じ地点が左右にそろうように見てください。裸眼の平行法なら「重なる部分だけ並べる」が見やすいです。');
+  $('save').disabled = false;
+}
 document.querySelectorAll('input[name=mode]').forEach(e => e.addEventListener('change', render));
-['anaType', 'swap', 'shadeOn', 'shadeAmt', 'pairW'].forEach(id => $(id).addEventListener('input', () => {
+['anaType', 'swap', 'shadeOn', 'shadeAmt', 'pairW', 'overlap', 'ovOnly'].forEach(id => $(id).addEventListener('input', () => {
   if (id === 'shadeOn' && data && !data.shade && $('shadeOn').checked) data.shade = Core.hillshade(data.h, data.r.W, data.r.H, data.cell);
   render();
 }));
@@ -590,7 +663,7 @@ $('save').addEventListener('click', () => {
   const mode = document.querySelector('input[name=mode]:checked').value;
   $('out').toBlob(b => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(b);
-    a.download = `rittaishi_${{ ana: 'akaao', par: 'heikou', cross: 'kousa' }[mode]}_${data.lat.toFixed(4)}_${data.lon.toFixed(4)}_z${data.r.z}.png`;
+    a.download = `rittaishi_${{ ana: 'akaao', par: 'heikou', cross: 'kousa', aerial: 'kuchushashin' }[mode]}_${data.lat.toFixed(4)}_${data.lon.toFixed(4)}_z${data.r.z}.png`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }, 'image/png');
 });
