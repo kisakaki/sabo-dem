@@ -1,0 +1,600 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>地理院タイル立体視ビューア</title>
+<style>
+:root{--bg:#f6f7f5;--ink:#1b2420;--sub:#5b6660;--line:#d5dad6;--acc:#1f6f5c;--panel:#fff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Hiragino Sans","Yu Gothic UI","Meiryo",system-ui,sans-serif}
+header{background:var(--acc);color:#fff;padding:10px 16px;display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline}
+header h1{font-size:20px;margin:0}
+header span{font-size:13px;opacity:.9}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:12px;padding:12px;max-width:1600px;margin:auto}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:8px;gap:8px}#map{height:58vh!important}header h1{font-size:17px}header span{display:none}button{min-height:44px}.mapui button{width:44px;min-height:40px}input[type=range]{width:100%;max-width:220px}fieldset{width:100%}}
+#map{height:430px;border:1px solid var(--line);border-radius:6px;position:relative;overflow:hidden;background:#e8ece9;touch-action:none;cursor:grab;user-select:none}
+#tiles,#tiles img{position:absolute;inset:0;pointer-events:none}
+#tiles img{inset:auto;max-width:none}
+#rect{position:absolute;border:2px solid #d1242f;pointer-events:none}
+#dot{position:absolute;width:10px;height:10px;border-radius:50%;background:#d1242f;pointer-events:none}
+.mapui{position:absolute;z-index:2;background:rgba(255,255,255,.92);border-radius:4px;font-size:13px}
+.mapui button{padding:2px 10px;font-size:18px;line-height:1.2;display:block;width:36px}
+#zctl{left:8px;top:8px;display:flex;flex-direction:column;gap:4px;background:none}
+#lyr{right:8px;top:8px;padding:2px}
+#attr{right:0;bottom:0;padding:1px 6px;border-radius:4px 0 0 0}
+#zoomTxt{left:8px;bottom:4px;padding:1px 6px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px}
+.panel h2{font-size:15px;margin:0 0 8px;color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:6px 0}
+label{font-size:14px}
+select,input[type=text],input[type=number]{font:inherit;font-size:16px;padding:5px 6px;border:1px solid var(--line);border-radius:4px;background:#fff}
+input[type=range]{width:150px}
+button{font:inherit;padding:7px 14px;border-radius:5px;border:1px solid var(--acc);background:#fff;color:var(--acc);cursor:pointer}
+button.main{background:var(--acc);color:#fff;font-weight:bold}
+button:disabled{opacity:.5;cursor:default}
+.note{font-size:12.5px;color:var(--sub);margin:4px 0}
+#status{font-size:13.5px;margin:8px 0;min-height:1.4em}
+#status.err{color:#b3261e}
+#outWrap{grid-column:1/-1;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:12px;text-align:center}
+#outWrap canvas{max-width:100%;height:auto;image-rendering:auto;background:#fff}
+#outWrap .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;justify-content:center;margin-bottom:10px}
+fieldset{border:1px solid var(--line);border-radius:5px;margin:8px 0;padding:6px 10px}
+legend{font-size:13px;color:var(--sub)}
+footer{font-size:12.5px;color:var(--sub);padding:4px 16px 20px;max-width:1600px;margin:auto}
+a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header><h1>地理院タイル立体視ビューア</h1><span>地図で場所を選ぶと、標高タイルから立体視画像（赤青・平行法・交差法）を作ります</span></header>
+<main>
+  <div>
+    <div id="map"><div id="tiles"></div><div id="rect"></div><div id="dot"></div>
+      <div class="mapui" id="zctl"><button id="zin" title="拡大">＋</button><button id="zout" title="縮小">－</button></div>
+      <div class="mapui" id="lyr"><select id="baseLayer"><option value="std">標準地図</option><option value="pale">淡色地図</option><option value="photo">写真</option><option value="hill">陰影起伏図</option></select></div>
+      <div class="mapui" id="zoomTxt"></div>
+      <div class="mapui" id="attr">出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a></div></div>
+    <div class="row">
+      <input type="text" id="goto" placeholder="緯度,経度 または 地理院地図のURL" style="flex:1;min-width:220px">
+      <button id="gotoBtn">移動</button>
+      <a id="gsiLink" href="https://maps.gsi.go.jp/" target="_blank" rel="noopener">この場所を地理院地図で開く</a>
+    </div>
+    <p class="note">地図はドラッグで動かし、ホイール・2本指・＋－で拡大・縮小します。クリック（タップ）した所が範囲の中心になります（赤い枠が作る範囲です）。</p>
+  </div>
+  <div class="panel">
+    <h2>1. 範囲と画像</h2>
+    <div class="row"><label>中心 <span id="centerTxt">-</span></label></div>
+    <div class="row">
+      <label>詳しさ（ズーム）
+        <select id="zoom"></select></label>
+      <label>大きさ
+        <select id="size">
+          <option value="512x384">512×384</option>
+          <option value="768x576">768×576</option>
+          <option value="1024x768" selected>1024×768</option>
+          <option value="1280x960">1280×960</option>
+          <option value="1600x1200">1600×1200</option>
+          <option value="2048x1536">2048×1536</option>
+        </select></label>
+    </div>
+    <div class="row"><label>表示する画像
+      <select id="tex">
+        <option value="photo" selected>写真</option>
+        <option value="std">標準地図</option>
+        <option value="pale">淡色地図</option>
+        <option value="hill">陰影起伏図</option>
+        <option value="relief">色別標高図</option>
+        <option value="slope">傾斜量図</option>
+        <option value="demshade">標高から計算した陰影</option>
+      </select></label></div>
+    <div class="row">
+      <label><input type="checkbox" id="shadeOn"> 陰影を重ねる</label>
+      <label>濃さ <input type="range" id="shadeAmt" min="0" max="1" step="0.05" value="0.4"></label>
+    </div>
+    <div class="row"><label>標高データ
+      <select id="demSrc">
+        <option value="10">10m（dem_png、ズーム14まで）</option>
+        <option value="5" selected>5m（dem5a_png、ズーム15以上のとき。ない所は10m）</option>
+      </select></label></div>
+    <div class="row"><button class="main" id="build">立体視画像を作る</button></div>
+    <div id="status"></div>
+    <p class="note">画像のズームが標高データより細かいときは、標高を補間して使います。範囲の実寸は約 <span id="extTxt">-</span>。</p>
+  </div>
+  <div id="outWrap">
+    <div class="bar">
+      <fieldset><legend>見え方</legend>
+        <label><input type="radio" name="mode" value="ana" checked> 赤青（余色）</label>
+        <label><input type="radio" name="mode" value="par"> 平行法</label>
+        <label><input type="radio" name="mode" value="cross"> 交差法</label>
+      </fieldset>
+      <fieldset><legend>立体感の強さ</legend>
+        <label><input type="checkbox" id="autoE" checked> おまかせ</label>
+        <input type="range" id="exag" min="0.2" max="20" step="0.1" value="2">
+        <span id="exagTxt">2.0倍</span>
+      </fieldset>
+      <fieldset id="anaOpt"><legend>赤青の色</legend>
+        <select id="anaType">
+          <option value="half" selected>半カラー</option>
+          <option value="gray">グレー</option>
+          <option value="color">カラー</option>
+        </select>
+        <label><input type="checkbox" id="swap"> 左目を青にする</label>
+      </fieldset>
+      <fieldset id="pairOpt" hidden><legend>1枚の表示幅</legend>
+        <input type="range" id="pairW" min="120" max="800" step="10" value="250">
+        <span id="pairWTxt">250px</span>
+      </fieldset>
+      <button id="save" disabled>画像を保存（PNG）</button>
+    </div>
+    <p class="note" id="info">まだ画像はありません。範囲を選んで「立体視画像を作る」を押してください。</p>
+    <canvas id="out" width="10" height="10"></canvas>
+  </div>
+</main>
+<footer>
+  <p>出典：<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>（標準地図・淡色地図・写真・陰影起伏図・色別標高図・傾斜量図・標高タイル）。立体視画像は、地理院タイルの標高タイルから視差を計算し、画像を左右にずらして作成した加工画像です。</p>
+  <p>立体感の「1倍」は、基線高度比0.5で撮った空中写真と同じくらいの視差です。高い所ほど手前に見えます。基準の高さ（視差0）は範囲内の標高の中央値です。インターネット接続が必要です。</p>
+</footer>
+
+<script>
+// CORE-START
+const Core = (() => {
+  const NA = 8388608; // 2^23
+  // 地理院 標高PNG: x = R*2^16 + G*2^8 + B, x<2^23: h=x*0.01, x=2^23: 無効, x>2^23: h=(x-2^24)*0.01
+  function decodeDemPng(rgba, n) {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const p = 4 * i;
+      if (rgba[p + 3] === 0) { out[i] = NaN; continue; }
+      const x = rgba[p] * 65536 + rgba[p + 1] * 256 + rgba[p + 2];
+      out[i] = x === NA ? NaN : (x < NA ? x : x - 16777216) * 0.01;
+    }
+    return out;
+  }
+  // grid(gw×gh, 原点 ox,oy は zd の全体ピクセル) から出力(W×H, 原点 OX,OY は zt) へ双線形補間
+  function resampleDem(grid, gw, gh, ox, oy, s, OX, OY, W, H) {
+    const out = new Float32Array(W * H);
+    for (let j = 0; j < H; j++) {
+      const fy = (OY + j + 0.5) / s - 0.5 - oy;
+      const cy = Math.min(gh - 1, Math.max(0, fy)), y0 = Math.min(gh - 2, Math.floor(cy)), ty = cy - y0;
+      for (let i = 0; i < W; i++) {
+        const fx = (OX + i + 0.5) / s - 0.5 - ox;
+        const cx = Math.min(gw - 1, Math.max(0, fx)), x0 = Math.min(gw - 2, Math.floor(cx)), tx = cx - x0;
+        const a = grid[y0 * gw + x0], b = grid[y0 * gw + x0 + 1], c = grid[(y0 + 1) * gw + x0], d = grid[(y0 + 1) * gw + x0 + 1];
+        let v;
+        if (a === a && b === b && c === c && d === d) v = (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
+        else { // 無効値があるときは一番近い有効値
+          const near = [[a, (tx) ** 2 + (ty) ** 2], [b, (1 - tx) ** 2 + ty ** 2], [c, tx ** 2 + (1 - ty) ** 2], [d, (1 - tx) ** 2 + (1 - ty) ** 2]]
+            .filter(e => e[0] === e[0]).sort((p, q) => p[1] - q[1]);
+          v = near.length ? near[0][0] : NaN;
+        }
+        out[j * W + i] = v;
+      }
+    }
+    return out;
+  }
+  function fillNaN(h, fallback, def) {
+    let nNaN = 0;
+    for (let i = 0; i < h.length; i++) if (h[i] !== h[i]) { const f = fallback ? fallback[i] : NaN; if (f === f) h[i] = f; else { h[i] = def; nNaN++; } }
+    return nNaN;
+  }
+  function quantile(h, q) {
+    const step = Math.max(1, Math.floor(h.length / 20000)), a = [];
+    for (let i = 0; i < h.length; i += step) a.push(h[i]);
+    a.sort((x, y) => x - y);
+    return a[Math.min(a.length - 1, Math.max(0, Math.round(q * (a.length - 1))))];
+  }
+  // 陰影 (Horn法), cell: 1画素の地上距離[m], 北西からの光
+  function hillshade(h, W, H, cell, az = 315, alt = 45) {
+    const out = new Float32Array(W * H), zr = (90 - alt) * Math.PI / 180, ar = (360 - az + 90) * Math.PI / 180;
+    const g = (i, j) => h[Math.min(H - 1, Math.max(0, j)) * W + Math.min(W - 1, Math.max(0, i))];
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const dzdx = ((g(i + 1, j - 1) + 2 * g(i + 1, j) + g(i + 1, j + 1)) - (g(i - 1, j - 1) + 2 * g(i - 1, j) + g(i - 1, j + 1))) / (8 * cell);
+      const dzdy = ((g(i - 1, j + 1) + 2 * g(i, j + 1) + g(i + 1, j + 1)) - (g(i - 1, j - 1) + 2 * g(i, j - 1) + g(i + 1, j - 1))) / (8 * cell);
+      const slope = Math.atan(Math.hypot(dzdx, dzdy));
+      const aspect = Math.atan2(dzdy, -dzdx);
+      const v = Math.cos(zr) * Math.cos(slope) + Math.sin(zr) * Math.sin(slope) * Math.cos(ar - aspect);
+      out[j * W + i] = Math.max(0, v);
+    }
+    return out;
+  }
+  // 画像を視差 D の sgn/2 倍だけ横にずらす。高い所(h大)が手前で、隠れる所は高さで決める
+  function warpImage(src, h, D, W, H, sgn) {
+    const out = new Uint8ClampedArray(W * H * 4), zb = new Float32Array(W);
+    for (let y = 0; y < H; y++) {
+      zb.fill(-Infinity);
+      const r = y * W;
+      for (let x = 0; x < W - 1; x++) {
+        const i0 = r + x, i1 = i0 + 1;
+        const t0 = x + sgn * D[i0] * 0.5, t1 = x + 1 + sgn * D[i1] * 0.5;
+        let lo = Math.ceil(Math.min(t0, t1)), hi = Math.floor(Math.max(t0, t1));
+        if (lo < 0) lo = 0; if (hi > W - 1) hi = W - 1;
+        const dt = t1 - t0, h0 = h[i0], dh = h[i1] - h0, p0 = i0 * 4, p1 = i1 * 4;
+        for (let k = lo; k <= hi; k++) {
+          const f = dt === 0 ? 0 : (k - t0) / dt, hz = h0 + dh * f;
+          if (hz > zb[k]) {
+            zb[k] = hz; const q = (r + k) * 4;
+            out[q] = src[p0] + (src[p1] - src[p0]) * f;
+            out[q + 1] = src[p0 + 1] + (src[p1 + 1] - src[p0 + 1]) * f;
+            out[q + 2] = src[p0 + 2] + (src[p1 + 2] - src[p0 + 2]) * f;
+            out[q + 3] = 255;
+          }
+        }
+      }
+      // 端などの空いた所は隣の色で埋める
+      let last = -1;
+      for (let k = 0; k < W; k++) {
+        if (zb[k] > -Infinity) { if (last < k - 1) { const fromQ = (r + k) * 4; for (let m = last + 1; m < k; m++) { const q = (r + m) * 4; const sq = last >= 0 ? (r + last) * 4 : fromQ; out[q] = out[sq]; out[q + 1] = out[sq + 1]; out[q + 2] = out[sq + 2]; out[q + 3] = 255; } } last = k; }
+      }
+      if (last >= 0 && last < W - 1) for (let m = last + 1; m < W; m++) { const q = (r + m) * 4, sq = (r + last) * 4; out[q] = out[sq]; out[q + 1] = out[sq + 1]; out[q + 2] = out[sq + 2]; out[q + 3] = 255; }
+    }
+    return out;
+  }
+  const lum = (a, p) => 0.299 * a[p] + 0.587 * a[p + 1] + 0.114 * a[p + 2];
+  // 赤=左目、青緑=右目 (swap で逆)
+  function anaglyph(L, R, n, type, swap) {
+    if (swap) { const t = L; L = R; R = t; }
+    const out = new Uint8ClampedArray(n * 4);
+    for (let i = 0; i < n; i++) {
+      const p = 4 * i;
+      if (type === 'gray') { const l = lum(L, p), r = lum(R, p); out[p] = l; out[p + 1] = r; out[p + 2] = r; }
+      else if (type === 'half') { out[p] = lum(L, p); out[p + 1] = R[p + 1]; out[p + 2] = R[p + 2]; }
+      else { out[p] = L[p]; out[p + 1] = R[p + 1]; out[p + 2] = R[p + 2]; }
+      out[p + 3] = 255;
+    }
+    return out;
+  }
+  // 視差[px] = 強さ × 基線高度比0.5 × (h - h0) / 画素の地上距離
+  function disparity(h, h0, cell, E, BH = 0.5) {
+    const D = new Float32Array(h.length), k = E * BH / cell;
+    for (let i = 0; i < h.length; i++) D[i] = k * (h[i] - h0);
+    return D;
+  }
+  function autoExag(h, cell, W, BH = 0.5) {
+    const rel = Math.max(1, quantile(h, 0.98) - quantile(h, 0.02));
+    // 全体の視差が画像幅の約3%になる強さ
+    return Math.min(20, Math.max(0.2, 0.03 * W * cell / (BH * rel)));
+  }
+  return { decodeDemPng, resampleDem, fillNaN, quantile, hillshade, warpImage, anaglyph, disparity, autoExag };
+})();
+// CORE-END
+
+{
+const $ = id => document.getElementById(id);
+const TILE = 256, BASE = 'https://cyberjapandata.gsi.go.jp/xyz/';
+const LAYERS = {
+  photo: { name: '写真', id: 'seamlessphoto', ext: 'jpg', min: 2, max: 18 },
+  std: { name: '標準地図', id: 'std', ext: 'png', min: 5, max: 18 },
+  pale: { name: '淡色地図', id: 'pale', ext: 'png', min: 5, max: 18 },
+  hill: { name: '陰影起伏図', id: 'hillshademap', ext: 'png', min: 2, max: 16 },
+  relief: { name: '色別標高図', id: 'relief', ext: 'png', min: 5, max: 15 },
+  slope: { name: '傾斜量図', id: 'slopemap', ext: 'png', min: 3, max: 15 },
+  demshade: { name: '標高タイルから計算した陰影' }
+};
+const ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>';
+const store = { get(k, d) { try { const v = localStorage.getItem('gsiStereo.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('gsiStereo.' + k, JSON.stringify(v)); } catch (e) {} } };
+
+// ---- 座標変換 ----
+const lon2gx = (lon, z) => (lon + 180) / 360 * TILE * 2 ** z;
+const lat2gy = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * 2 ** z; };
+const gx2lon = (gx, z) => gx / (TILE * 2 ** z) * 360 - 180;
+const gy2lat = (gy, z) => Math.atan(Math.sinh(Math.PI * (1 - 2 * gy / (TILE * 2 ** z)))) * 180 / Math.PI;
+const cellSize = (lat, z) => 40075016.686 * Math.cos(lat * Math.PI / 180) / (TILE * 2 ** z);
+
+// ---- 地図（外部ライブラリを使わない簡単な地図） ----
+function setStatus(t, err) { $('status').textContent = t; $('status').className = err ? 'err' : ''; }
+window.addEventListener('error', e => setStatus('エラー: ' + (e.message || e) + '（この表示をそのまま知らせてください）', true));
+window.addEventListener('unhandledrejection', e => setStatus('エラー: ' + (e.reason && e.reason.message || e.reason) + '（この表示をそのまま知らせてください）', true));
+
+for (let z = 10; z <= 18; z++) $('zoom').insertAdjacentHTML('beforeend', `<option value="${z}">${z}（1画素 約${(cellSize(35, z)).toFixed(z >= 15 ? 1 : 0)}m）</option>`);
+$('zoom').value = String(store.get('zoom', 15));
+$('size').value = store.get('size', '1024x768');
+$('tex').value = store.get('tex', 'photo');
+$('demSrc').value = store.get('demSrc', '5');
+$('baseLayer').value = store.get('baseLayer', 'std');
+let center = store.get('center', [31.5855, 130.6573]); // 初期値: 桜島
+
+const BASEMAPS = {
+  std: { id: 'std', ext: 'png', min: 5, max: 18 },
+  pale: { id: 'pale', ext: 'png', min: 5, max: 18 },
+  photo: { id: 'seamlessphoto', ext: 'jpg', min: 2, max: 18 },
+  hill: { id: 'hillshademap', ext: 'png', min: 2, max: 16 }
+};
+const mapEl = $('map'), tileBox = $('tiles'), rectEl = $('rect'), dotEl = $('dot');
+const view = { z: store.get('mapZoom', 12), cx: 0, cy: 0 }; // cx,cy: 地図中央の全体ピクセル（ズーム z）
+const tiles = new Map();
+function setView(lat, lon, z) {
+  view.z = Math.max(5, Math.min(18, Math.round(z)));
+  view.cx = lon2gx(lon, view.z); view.cy = lat2gy(lat, view.z); drawMap();
+}
+function drawMap() {
+  const bm = BASEMAPS[$('baseLayer').value] || BASEMAPS.std;
+  const w = mapEl.clientWidth, h = mapEl.clientHeight, z = view.z, zt = Math.min(z, bm.max), k = 2 ** (z - zt), ts = TILE * k;
+  const left = view.cx - w / 2, top = view.cy - h / 2, n = 2 ** zt;
+  const keep = new Set();
+  for (let ty = Math.floor(top / ts); ty <= Math.floor((top + h) / ts); ty++) {
+    if (ty < 0 || ty >= n) continue;
+    for (let tx = Math.floor(left / ts); tx <= Math.floor((left + w) / ts); tx++) {
+      const wx = ((tx % n) + n) % n, key = `${bm.id}/${zt}/${tx}/${ty}`;
+      keep.add(key);
+      let img = tiles.get(key);
+      if (!img) {
+        img = document.createElement('img'); img.alt = ''; img.draggable = false;
+        img.onerror = () => { img.style.visibility = 'hidden'; };
+        img.src = `${BASE}${bm.id}/${zt}/${wx}/${ty}.${bm.ext}`;
+        tileBox.appendChild(img); tiles.set(key, img);
+      }
+      img.style.cssText = `position:absolute;left:${Math.round(tx * ts - left)}px;top:${Math.round(ty * ts - top)}px;width:${ts}px;height:${ts}px;`;
+    }
+  }
+  for (const [key, img] of tiles) if (!keep.has(key)) { img.remove(); tiles.delete(key); }
+  // 範囲の枠と中心
+  const r = getRange(), f = 2 ** (z - r.z);
+  rectEl.style.cssText = `left:${r.OX * f - left}px;top:${r.OY * f - top}px;width:${r.W * f}px;height:${r.H * f}px;`;
+  dotEl.style.cssText = `left:${lon2gx(center[1], z) - left - 5}px;top:${lat2gy(center[0], z) - top - 5}px;`;
+  $('zoomTxt').textContent = 'ズーム ' + z;
+  store.set('mapZoom', z);
+}
+function zoomAt(dz, px, py) {
+  const nz = Math.max(5, Math.min(18, view.z + dz)); if (nz === view.z) return;
+  const w = mapEl.clientWidth, h = mapEl.clientHeight;
+  if (px === undefined) { px = w / 2; py = h / 2; }
+  const gx = view.cx - w / 2 + px, gy = view.cy - h / 2 + py, f = 2 ** (nz - view.z);
+  view.cx = gx * f - px + w / 2; view.cy = gy * f - py + h / 2; view.z = nz; drawMap();
+}
+let drag = null, pinch = null;
+const pts = new Map(); // 画面に触れている指
+mapEl.addEventListener('pointerdown', e => {
+  if (e.target.closest('.mapui')) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  try { mapEl.setPointerCapture(e.pointerId); } catch (er) {}
+  if (pts.size === 2) { // 2本指: ピンチで拡大・縮小
+    const [p, q] = [...pts.values()];
+    pinch = { d: Math.hypot(p.x - q.x, p.y - q.y) }; if (drag) drag.moved = true; return;
+  }
+  drag = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy, moved: false };
+});
+mapEl.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pts.size >= 2) {
+    const [p, q] = [...pts.values()], d = Math.hypot(p.x - q.x, p.y - q.y), b = mapEl.getBoundingClientRect();
+    const mx = (p.x + q.x) / 2 - b.left, my = (p.y + q.y) / 2 - b.top;
+    if (d > pinch.d * 1.5) { zoomAt(1, mx, my); pinch.d = d; } else if (d < pinch.d / 1.5) { zoomAt(-1, mx, my); pinch.d = d; }
+    return;
+  }
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 6) drag.moved = true;
+  if (drag.moved) { view.cx = drag.cx - dx; view.cy = drag.cy - dy; drawMap(); }
+});
+function endPointer(e) {
+  if (!pts.has(e.pointerId)) return;
+  pts.delete(e.pointerId);
+  if (pinch) { if (pts.size === 0) { pinch = null; drag = null; } else if (pts.size === 1) { const [p] = [...pts.values()]; drag = { x: p.x, y: p.y, cx: view.cx, cy: view.cy, moved: true }; pinch = null; } return; }
+  if (!drag) return;
+  if (!drag.moved && e.type === 'pointerup') { // タップ・クリック: その地点を範囲の中心にする
+    const b = mapEl.getBoundingClientRect();
+    const gx = view.cx - mapEl.clientWidth / 2 + (e.clientX - b.left), gy = view.cy - mapEl.clientHeight / 2 + (e.clientY - b.top);
+    center = [gy2lat(gy, view.z), gx2lon(gx, view.z)]; drawRect();
+  }
+  drag = null;
+}
+mapEl.addEventListener('pointerup', endPointer);
+mapEl.addEventListener('pointercancel', endPointer);
+mapEl.addEventListener('wheel', e => { e.preventDefault(); const b = mapEl.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1 : -1, e.clientX - b.left, e.clientY - b.top); }, { passive: false });
+mapEl.addEventListener('dblclick', e => { const b = mapEl.getBoundingClientRect(); zoomAt(1, e.clientX - b.left, e.clientY - b.top); });
+$('zin').addEventListener('click', () => zoomAt(1));
+$('zout').addEventListener('click', () => zoomAt(-1));
+$('baseLayer').addEventListener('change', () => { store.set('baseLayer', $('baseLayer').value); drawMap(); });
+window.addEventListener('resize', drawMap);
+
+function getRange() {
+  const z = +$('zoom').value, [W, H] = $('size').value.split('x').map(Number);
+  const cx = lon2gx(center[1], z), cy = lat2gy(center[0], z);
+  const OX = Math.round(cx - W / 2), OY = Math.round(cy - H / 2);
+  return { z, W, H, OX, OY };
+}
+function drawRect() {
+  const r = getRange();
+  $('centerTxt').textContent = `${center[0].toFixed(5)}, ${center[1].toFixed(5)}`;
+  const c = cellSize(center[0], r.z);
+  $('extTxt').textContent = `${(r.W * c / 1000).toFixed(2)} km × ${(r.H * c / 1000).toFixed(2)} km`;
+  $('gsiLink').href = `https://maps.gsi.go.jp/#${Math.min(18, r.z - 1)}/${center[0].toFixed(6)}/${center[1].toFixed(6)}/`;
+  store.set('center', center); store.set('zoom', r.z); store.set('size', $('size').value);
+  drawMap();
+}
+['zoom', 'size'].forEach(id => $(id).addEventListener('change', drawRect));
+['tex', 'demSrc'].forEach(id => $(id).addEventListener('change', () => store.set(id, $(id).value)));
+setView(center[0], center[1], view.z);
+drawRect();
+
+$('gotoBtn').addEventListener('click', () => {
+  const s = $('goto').value.trim();
+  let m = s.match(/#(\d+)\/(-?[\d.]+)\/(-?[\d.]+)/), lat, lon, z;
+  if (m) { z = +m[1]; lat = +m[2]; lon = +m[3]; }
+  else { m = s.match(/(-?\d+(?:\.\d+)?)\s*[, 　]\s*(-?\d+(?:\.\d+)?)/); if (m) { lat = +m[1]; lon = +m[2]; } }
+  if (lat === undefined || !isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 85) { setStatus('緯度,経度（例: 35.3606,138.7274）か、地理院地図のURLを入れてください。', true); return; }
+  center = [lat, lon]; setView(lat, lon, z ? Math.min(18, z) : Math.max(view.z, 12)); drawRect(); setStatus('');
+});
+$('goto').addEventListener('keydown', e => { if (e.key === 'Enter') $('gotoBtn').click(); });
+
+// ---- タイル読み込み ----
+function imgToBitmap(url) { // fetch が使えない環境のための予備
+  return new Promise((ok, ng) => {
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => createImageBitmap(im).then(ok, ng);
+    im.onerror = () => ng(new Error('img'));
+    im.src = url;
+  });
+}
+async function loadTile(url) {
+  let res;
+  try { res = await fetch(url, { mode: 'cors' }); }
+  catch (e) { try { return await imgToBitmap(url); } catch (e2) { throw e; } }
+  if (res.status === 404) return null;           // 海などで標高タイルが無い所
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const blob = await res.blob();
+  try { return await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); }
+  catch (e) { return await createImageBitmap(blob); }
+}
+async function pool(jobs, n, onDone) {
+  let i = 0; const run = async () => { while (i < jobs.length) { const j = jobs[i++]; await j(); onDone(); } };
+  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, run));
+}
+// zt の範囲 (OX,OY,W,H) を zl のタイルで覆い、zt の大きさの画像にする。smooth=false なら zl のまま返す
+async function loadMosaic(tmpl, zl, zt, OX, OY, W, H, raw, progress) {
+  const s = 2 ** (zt - zl);
+  const x0 = Math.floor(OX / s) - (raw ? 1 : 0), y0 = Math.floor(OY / s) - (raw ? 1 : 0);
+  const x1 = Math.ceil((OX + W) / s) + (raw ? 1 : 0), y1 = Math.ceil((OY + H) / s) + (raw ? 1 : 0);
+  const tx0 = Math.floor(x0 / TILE), ty0 = Math.floor(y0 / TILE), tx1 = Math.floor((x1 - 1) / TILE), ty1 = Math.floor((y1 - 1) / TILE);
+  const n = 2 ** zl, gw = (tx1 - tx0 + 1) * TILE, gh = (ty1 - ty0 + 1) * TILE;
+  const cv = document.createElement('canvas'); cv.width = gw; cv.height = gh;
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  let ok = 0, miss = 0, fail = 0; const jobs = [];
+  for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+    if (ty < 0 || ty >= n) continue;
+    const wx = ((tx % n) + n) % n;
+    jobs.push(async () => {
+      try { const bm = await loadTile(tmpl.replace('{z}', zl).replace('{x}', wx).replace('{y}', ty)); if (bm) { ctx.drawImage(bm, (tx - tx0) * TILE, (ty - ty0) * TILE); ok++; } else miss++; }
+      catch (e) { fail++; }
+    });
+  }
+  await pool(jobs, 8, progress);
+  return { cv, ctx, ox: tx0 * TILE, oy: ty0 * TILE, gw, gh, ok, miss, fail, s };
+}
+function countTiles(zl, zt, OX, OY, W, H, pad) {
+  const s = 2 ** (zt - zl);
+  const tx = v => Math.floor(v / TILE);
+  return (tx(Math.ceil((OX + W) / s) + pad - 1) - tx(Math.floor(OX / s) - pad) + 1) * (tx(Math.ceil((OY + H) / s) + pad - 1) - tx(Math.floor(OY / s) - pad) + 1);
+}
+
+async function loadDem(zd, id, r, progress) {
+  const m = await loadMosaic(BASE + id + '/{z}/{x}/{y}.png', zd, r.z, r.OX, r.OY, r.W, r.H, true, progress);
+  const img = m.ctx.getImageData(0, 0, m.gw, m.gh).data;
+  const grid = Core.decodeDemPng(img, m.gw * m.gh);
+  const h = Core.resampleDem(grid, m.gw, m.gh, m.ox, m.oy, m.s, r.OX, r.OY, r.W, r.H);
+  return { h, ok: m.ok, miss: m.miss, fail: m.fail };
+}
+
+let data = null;
+$('build').addEventListener('click', async () => {
+  const r = getRange(), tex = $('tex').value, useShade = $('shadeOn').checked || tex === 'demshade', d5 = $('demSrc').value === '5';
+  const lay = LAYERS[tex];
+  $('build').disabled = true;
+  try {
+    // 必要なタイル数を数える
+    const z10 = Math.min(r.z, 14), z5 = 15, use5 = d5 && r.z >= 15;
+    let total = countTiles(z10, r.z, r.OX, r.OY, r.W, r.H, 1) + (use5 ? countTiles(z5, r.z, r.OX, r.OY, r.W, r.H, 1) : 0);
+    let zl = 0;
+    if (lay.id) { zl = Math.max(lay.min, Math.min(lay.max, r.z)); total += countTiles(zl, r.z, r.OX, r.OY, r.W, r.H, 0); }
+    if (total > 900) { setStatus(`タイルが多すぎます（${total}枚）。大きさを小さくするか、ズームを変えてください。`, true); return; }
+    let done = 0; const prog = () => { done++; setStatus(`タイルを読み込み中… ${done} / ${total}`); };
+    setStatus(`タイルを読み込み中… 0 / ${total}`);
+
+    const dem10 = await loadDem(z10, 'dem_png', r, prog);
+    let h = dem10.h, used = '10m（dem_png, ズーム' + z10 + '）', fail = dem10.fail;
+    if (use5) {
+      const dem5 = await loadDem(z5, 'dem5a_png', r, prog); fail += dem5.fail;
+      if (dem5.ok > 0) { Core.fillNaN(dem5.h, dem10.h, NaN); h = dem5.h; used = '5m（dem5a_png, ズーム' + z5 + '）、無い所は10m'; }
+      else used += '（この範囲に5mデータはありませんでした）';
+    }
+    if (dem10.ok === 0 && fail > 0) throw new Error('cors');
+    const nNaN = Core.fillNaN(h, null, 0);
+
+    const cell = cellSize(center[0], r.z), n = r.W * r.H;
+    let texData;
+    if (lay.id) {
+      const m = await loadMosaic(BASE + lay.id + '/{z}/{x}/{y}.' + lay.ext, zl, r.z, r.OX, r.OY, r.W, r.H, false, prog);
+      if (m.ok === 0) throw new Error(m.fail ? 'cors' : 'notex');
+      const cv = document.createElement('canvas'); cv.width = r.W; cv.height = r.H;
+      const c2 = cv.getContext('2d', { willReadFrequently: true });
+      c2.fillStyle = '#ddd'; c2.fillRect(0, 0, r.W, r.H);
+      c2.imageSmoothingEnabled = true; c2.imageSmoothingQuality = 'high';
+      c2.drawImage(m.cv, m.ox * m.s - r.OX, m.oy * m.s - r.OY, m.gw * m.s, m.gh * m.s);
+      texData = c2.getImageData(0, 0, r.W, r.H).data;
+    } else texData = new Uint8ClampedArray(n * 4).fill(255);
+
+    const shade = useShade ? Core.hillshade(h, r.W, r.H, cell) : null;
+    data = { r, h, texData, shade, cell, lat: center[0], lon: center[1], used, texName: lay.name, nNaN, demshade: tex === 'demshade' };
+    render();
+    setStatus(`できました。標高データ: ${used}` + (nNaN > n * 0.01 ? `。標高が無い所（海など）は0mとしました` : ''));
+  } catch (e) {
+    console.error(e);
+    if (e.message === 'cors') setStatus('地理院のサーバーからタイルを読み込めませんでした。インターネット接続を確かめてください。claude.ai のページ内などでは、外部のタイルを読み込めないことがあります。', true);
+    else if (e.message === 'notex') setStatus('この範囲・ズームでは、選んだ画像のタイルがありません。画像の種類かズームを変えてください。', true);
+    else setStatus('エラー: ' + e.message, true);
+  } finally { $('build').disabled = false; }
+});
+
+// ---- 表示 ----
+function baseImage() {
+  const { r, texData, shade, demshade } = data, n = r.W * r.H, out = new Uint8ClampedArray(n * 4);
+  const a = demshade ? 1 : +$('shadeAmt').value;
+  for (let i = 0; i < n; i++) {
+    const p = 4 * i;
+    if (shade && (demshade || $('shadeOn').checked)) {
+      const s = demshade ? 30 + 225 * shade[i] : 255 * (1 - a + a * Math.min(1.25, shade[i] * 1.25));
+      const f = s / 255;
+      out[p] = demshade ? s : texData[p] * f; out[p + 1] = demshade ? s : texData[p + 1] * f; out[p + 2] = demshade ? s : texData[p + 2] * f;
+    } else { out[p] = texData[p]; out[p + 1] = texData[p + 1]; out[p + 2] = texData[p + 2]; }
+    out[p + 3] = 255;
+  }
+  return out;
+}
+function render() {
+  if (!data) return;
+  const { r, h, cell } = data, W = r.W, H = r.H, n = W * H;
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  $('anaOpt').hidden = mode !== 'ana'; $('pairOpt').hidden = mode === 'ana';
+  let E = +$('exag').value;
+  if ($('autoE').checked) { E = Math.round(Core.autoExag(h, cell, W) * 10) / 10; $('exag').value = E; }
+  $('exagTxt').textContent = E.toFixed(1) + '倍';
+  const h0 = Core.quantile(h, 0.5), lo = Core.quantile(h, 0.02), hi = Core.quantile(h, 0.98);
+  const D = Core.disparity(h, h0, cell, E);
+  const src = baseImage();
+  const Limg = Core.warpImage(src, h, D, W, H, +1), Rimg = Core.warpImage(src, h, D, W, H, -1);
+  const foot = 26, cv = $('out'), ctx = cv.getContext('2d');
+  if (mode === 'ana') {
+    cv.width = W; cv.height = H + foot;
+    ctx.putImageData(new ImageData(Core.anaglyph(Limg, Rimg, n, $('anaType').value, $('swap').checked), W, H), 0, 0);
+    cv.style.width = '';
+  } else {
+    const gap = Math.round(W * 0.04), top = 22;
+    cv.width = W * 2 + gap; cv.height = H + foot + top;
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const first = mode === 'par' ? Limg : Rimg, second = mode === 'par' ? Rimg : Limg;
+    ctx.putImageData(new ImageData(first, W, H), 0, top);
+    ctx.putImageData(new ImageData(second, W, H), W + gap, top);
+    ctx.fillStyle = '#000'; // 目の位置合わせ用の点
+    [W / 2, W + gap + W / 2].forEach(x => { ctx.beginPath(); ctx.arc(x, top / 2, 6, 0, 7); ctx.fill(); });
+    const pw = +$('pairW').value; $('pairWTxt').textContent = pw + 'px';
+    cv.style.width = (pw * 2 + pw * gap / W) + 'px';
+  }
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, cv.height - foot, cv.width, foot);
+  ctx.fillStyle = '#333'; ctx.font = '14px sans-serif'; ctx.textBaseline = 'middle';
+  ctx.fillText(`出典：地理院タイル（${data.texName}・標高タイル）を加工して作成　中心 ${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}　ズーム${r.z}　立体感${E.toFixed(1)}倍`, 8, cv.height - foot / 2);
+  const dmax = Math.abs(D.reduce((m, v) => Math.abs(v) > Math.abs(m) ? v : m, 0));
+  $('info').textContent = `標高 ${lo.toFixed(0)}〜${hi.toFixed(0)} m（範囲の2〜98%）、基準の高さ ${h0.toFixed(0)} m。左右のずれは最大 約${dmax.toFixed(0)} px（画像の幅の${(dmax / W * 100).toFixed(1)}%）。`
+    + (mode === 'ana' ? ' 赤青めがねは' + ($('swap').checked ? '左目が青' : '左目が赤') + 'です。' : mode === 'par' ? ' 平行法: 左の画像を左目、右の画像を右目で見ます。上の黒い点が3つに見えたら合っています。平行法では1枚の幅を6cmくらいまでにすると見やすくなります。' : ' 交差法: 寄り目にして、右の画像を左目、左の画像を右目で見ます。');
+  $('save').disabled = false;
+}
+document.querySelectorAll('input[name=mode]').forEach(e => e.addEventListener('change', render));
+['anaType', 'swap', 'shadeOn', 'shadeAmt', 'pairW'].forEach(id => $(id).addEventListener('input', () => {
+  if (id === 'shadeOn' && data && !data.shade && $('shadeOn').checked) data.shade = Core.hillshade(data.h, data.r.W, data.r.H, data.cell);
+  render();
+}));
+$('exag').addEventListener('input', () => { $('autoE').checked = false; render(); });
+$('autoE').addEventListener('change', render);
+$('save').addEventListener('click', () => {
+  const mode = document.querySelector('input[name=mode]:checked').value;
+  $('out').toBlob(b => {
+    const a = document.createElement('a'); a.href = URL.createObjectURL(b);
+    a.download = `rittaishi_${{ ana: 'akaao', par: 'heikou', cross: 'kousa' }[mode]}_${data.lat.toFixed(4)}_${data.lon.toFixed(4)}_z${data.r.z}.png`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }, 'image/png');
+});
+}
+</script>
+</body>
+</html>
