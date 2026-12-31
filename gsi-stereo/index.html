@@ -637,7 +637,6 @@ function renderAerial() {
   ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
   [[0, S / 2 - offL], [cw + gap, S / 2]].forEach(([x0, pp], k) => {
     ctx.strokeRect(x0 + 1, top + 1, cw - 2, S - 2);
-    if (pp >= 0 && pp <= cw) { ctx.beginPath(); ctx.moveTo(x0 + pp - 10, top + S / 2); ctx.lineTo(x0 + pp + 10, top + S / 2); ctx.moveTo(x0 + pp, top + S / 2 - 10); ctx.lineTo(x0 + pp, top + S / 2 + 10); ctx.stroke(); }
     ctx.fillStyle = '#000'; ctx.font = 'bold 14px sans-serif'; ctx.textBaseline = 'middle';
     ctx.fillText(k === 0 ? '左（西側から撮影）' : '右（東側から撮影）', x0 + 4, top / 2);
   });
