@@ -122,7 +122,7 @@ a{color:var(--acc)}
         <label><input type="checkbox" id="swap"> 左目を青にする</label>
       </fieldset>
       <fieldset id="aerialOpt" hidden><legend>空中写真ペア</legend>
-        <label>重複率 <select id="overlap"><option value="0.5">50%</option><option value="0.6" selected>60%</option><option value="0.7">70%</option><option value="0.8">80%</option></select></label>
+        <label>重複率 <select id="overlap"><option value="0.6">60%</option><option value="0.7">70%</option><option value="0.8" selected>80%</option><option value="0.85">85%</option><option value="0.9">90%</option></select></label>
         <label><input type="checkbox" id="ovOnly"> 重なる部分だけ並べる</label>
       </fieldset>
       <fieldset id="pairOpt" hidden><legend>1枚の表示幅</legend>
@@ -324,6 +324,8 @@ $('size').value = store.get('size', '1024x768');
 $('tex').value = store.get('tex', 'photo');
 $('demSrc').value = store.get('demSrc', '5');
 $('baseLayer').value = store.get('baseLayer', 'std');
+$('overlap').value = String(store.get('overlap', '0.8'));
+$('overlap').addEventListener('change', () => store.set('overlap', $('overlap').value));
 let center = store.get('center', [31.5855, 130.6573]); // 初期値: 桜島
 
 const BASEMAPS = {
@@ -614,7 +616,7 @@ function render() {
 }
 
 // ---- 空中写真ペア: 東西に飛ぶ飛行機から重複して撮った2枚の写真をまねる ----
-const BH = 0.6; // 基線高度比（広角カメラ・重複60%の標準的な値）
+const BH = 0.6; // 重複60%のときの基線高度比（広角カメラ）。撮影高度はこれで決め、重複率を上げると基線が短くなる
 function renderAerial() {
   const { r, h, cell } = data, W = r.W, H = r.H, p = +$('overlap').value;
   const S = Math.floor(Math.min(H, W / (2 - p)));      // 写真1枚の大きさ[px]
@@ -647,7 +649,7 @@ function renderAerial() {
   ctx.fillText(`出典：地理院タイル（${data.texName}・標高タイル）を加工して作成　中心 ${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}　重複${Math.round(p * 100)}%　高さ強調${E.toFixed(1)}倍`, 8, cv.height - foot / 2);
   const pw = +$('pairW').value; $('pairWTxt').textContent = pw + 'px';
   cv.style.width = (pw * 2 + pw * gap / cw) + 'px';
-    $('info').textContent = `東西に飛ぶ飛行機から、重複${Math.round(p * 100)}%で撮った2枚の空中写真をまねて作りました（中心投影、基線高度比0.6、撮影高度 約${(Hc * cell / 1000).toFixed(1)} km）。`
+    $('info').textContent = `東西に飛ぶ飛行機から、重複${Math.round(p * 100)}%で撮った2枚の空中写真をまねて作りました（中心投影、基線高度比${(B / Hc).toFixed(2)}、撮影高度 約${(Hc * cell / 1000).toFixed(1)} km）。`
     + `標高 ${lo.toFixed(0)}〜${hi.toFixed(0)} m。高い所ほど写真の中心から外へずれます。`
     + (only ? ' 重なる部分だけを並べています。平行法で、左を左目、右を右目で見ます。' : ' 実体鏡で見るときは、2枚の同じ地点が左右にそろうように見てください。裸眼の平行法なら「重なる部分だけ並べる」が見やすいです。');
   $('save').disabled = false;
