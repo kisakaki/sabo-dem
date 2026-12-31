@@ -46,7 +46,7 @@ a{color:var(--acc)}
 </style>
 </head>
 <body>
-<header><h1>地理院タイル立体視ビューア</h1><span>地図で場所を選ぶと、標高タイルから立体視画像（赤青・平行法・空中写真ペア）を作ります</span></header>
+<header><h1>地理院タイル立体視ビューア</h1><span>地図で場所を選ぶと、標高タイルから立体視画像（赤青・交差法・空中写真ペア）を作ります</span></header>
 <main>
   <div>
     <div id="map"><div id="tiles"></div><div id="rect"></div><div id="dot"></div>
@@ -104,7 +104,7 @@ a{color:var(--acc)}
     <div class="bar">
       <fieldset><legend>見え方</legend>
         <label><input type="radio" name="mode" value="ana" checked> 赤青（余色）</label>
-        <label><input type="radio" name="mode" value="par"> 平行法</label>
+        <label><input type="radio" name="mode" value="cross"> 交差法（寄り目）</label>
         <label><input type="radio" name="mode" value="aerial"> 空中写真ペア</label>
       </fieldset>
       <fieldset><legend>立体感の強さ</legend>
@@ -123,8 +123,8 @@ a{color:var(--acc)}
         <label>重複率 <select id="overlap"><option value="0.6">60%</option><option value="0.7">70%</option><option value="0.8" selected>80%</option><option value="0.85">85%</option><option value="0.9">90%</option></select></label>
       </fieldset>
       <fieldset id="pairOpt" hidden><legend>1枚の表示幅</legend>
-        <input type="range" id="pairW" min="120" max="800" step="10" value="250">
-        <span id="pairWTxt">250px</span>
+        <input type="range" id="pairW" min="120" max="800" step="10" value="300">
+        <span id="pairWTxt">300px</span>
       </fieldset>
       <button id="save" disabled>画像を保存（PNG）</button>
     </div>
@@ -595,7 +595,7 @@ function render() {
     const gap = Math.round(W * 0.04), top = 22;
     cv.width = W * 2 + gap; cv.height = H + foot + top;
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-    const first = mode === 'par' ? Limg : Rimg, second = mode === 'par' ? Rimg : Limg;
+    const first = Rimg, second = Limg; // 交差法: 右目用を左に、左目用を右に置く
     ctx.putImageData(new ImageData(first, W, H), 0, top);
     ctx.putImageData(new ImageData(second, W, H), W + gap, top);
     ctx.fillStyle = '#000'; // 目の位置合わせ用の点
@@ -608,7 +608,7 @@ function render() {
   ctx.fillText(`出典：地理院タイル（${data.texName}・標高タイル）を加工して作成　中心 ${data.lat.toFixed(5)}, ${data.lon.toFixed(5)}　ズーム${r.z}　立体感${E.toFixed(1)}倍`, 8, cv.height - foot / 2);
   const dmax = Math.abs(D.reduce((m, v) => Math.abs(v) > Math.abs(m) ? v : m, 0));
   $('info').textContent = `標高 ${lo.toFixed(0)}〜${hi.toFixed(0)} m（範囲の2〜98%）、基準の高さ ${h0.toFixed(0)} m。左右のずれは最大 約${dmax.toFixed(0)} px（画像の幅の${(dmax / W * 100).toFixed(1)}%）。`
-    + (mode === 'ana' ? ' 赤青めがねは左目が赤です。' : ' 平行法: 左の画像を左目、右の画像を右目で見ます。上の黒い点が3つに見えたら合っています。1枚の幅を6cmくらいまでにすると見やすくなります。');
+    + (mode === 'ana' ? ' 赤青めがねは左目が赤です。' : ' 交差法（寄り目）: 右の画像を左目、左の画像を右目で見ます。上の黒い点が3つに見えたら合っています。');
   $('save').disabled = false;
 }
 
@@ -632,13 +632,13 @@ function renderAerial() {
   cv.width = cw * 2 + gap; cv.height = S + top + foot;
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
   const put = (img, sx, dx) => { const t = document.createElement('canvas'); t.width = S; t.height = S; t.getContext('2d').putImageData(new ImageData(img, S, S), 0, 0); ctx.drawImage(t, sx, 0, cw, S, dx, top, cw, S); };
-  put(L, offL, 0); put(R, 0, cw + gap);
+  put(R, 0, 0); put(L, offL, cw + gap); // 交差法: 東の写真(右目)を左、西の写真(左目)を右
   // 枠・主点の十字・写真番号
   ctx.strokeStyle = '#000'; ctx.lineWidth = 2;
   [[0, S / 2 - offL], [cw + gap, S / 2]].forEach(([x0, pp], k) => {
     ctx.strokeRect(x0 + 1, top + 1, cw - 2, S - 2);
     ctx.fillStyle = '#000'; ctx.font = 'bold 14px sans-serif'; ctx.textBaseline = 'middle';
-    ctx.fillText(k === 0 ? '左（西側から撮影）' : '右（東側から撮影）', x0 + 4, top / 2);
+    ctx.fillText(k === 0 ? '東から撮影（右目で見る）' : '西から撮影（左目で見る）', x0 + 4, top / 2);
   });
   ctx.fillStyle = '#fff'; ctx.fillRect(0, cv.height - foot, cv.width, foot);
   ctx.fillStyle = '#333'; ctx.font = '14px sans-serif'; ctx.textBaseline = 'middle';
@@ -647,7 +647,7 @@ function renderAerial() {
   cv.style.width = (pw * 2 + pw * gap / cw) + 'px';
     $('info').textContent = `東西に飛ぶ飛行機から、重複${Math.round(p * 100)}%で撮った2枚の空中写真をまねて作りました（中心投影、基線高度比${(B / Hc).toFixed(2)}、撮影高度 約${(Hc * cell / 1000).toFixed(1)} km）。`
     + `標高 ${lo.toFixed(0)}〜${hi.toFixed(0)} m。高い所ほど写真の中心から外へずれます。`
-    + ' 2枚の重なる部分を、同じ地点の高さがそろうように並べています。平行法（または実体鏡）で、左を左目、右を右目で見ます。';
+    + ' 2枚の重なる部分を、同じ地点の高さがそろうように並べています。交差法（寄り目）で、右の写真を左目、左の写真を右目で見ます。';
   $('save').disabled = false;
 }
 document.querySelectorAll('input[name=mode]').forEach(e => e.addEventListener('change', render));
@@ -661,7 +661,7 @@ $('save').addEventListener('click', () => {
   const mode = document.querySelector('input[name=mode]:checked').value;
   $('out').toBlob(b => {
     const a = document.createElement('a'); a.href = URL.createObjectURL(b);
-    a.download = `rittaishi_${{ ana: 'akaao', par: 'heikou', aerial: 'kuchushashin' }[mode]}_${data.lat.toFixed(4)}_${data.lon.toFixed(4)}_z${data.r.z}.png`;
+    a.download = `rittaishi_${{ ana: 'akaao', cross: 'kousa', aerial: 'kuchushashin' }[mode]}_${data.lat.toFixed(4)}_${data.lon.toFixed(4)}_z${data.r.z}.png`;
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }, 'image/png');
 });
